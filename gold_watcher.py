@@ -300,6 +300,21 @@ def main():
     print("\nLatest rates saved successfully.")
 
 
+def send_preview():
+
+    send_notification(
+        "Gold Watcher - Preview",
+        (
+            "This is a test notification from your Gold Rate Watcher.\n\n"
+            "24K Gold: ₹12,529.20/g\n"
+            "22K Gold: ₹11,476.70/g\n\n"
+            "These are example prices, not live rates.\n\n"
+            "Your notification connection is working!"
+        )
+    )
+
+    print("Preview notification sent successfully.")
+
 # ==========================================
 # ENTRY POINT
 # ==========================================
