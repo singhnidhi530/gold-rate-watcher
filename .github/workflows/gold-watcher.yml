@@ -5,6 +5,15 @@ on:
   schedule:
     - cron: "3,18,33,48 * * * *"
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "Choose monitoring or notification preview"
+        required: true
+        type: choice
+        options:
+          - monitor
+          - preview
+        default: monitor
 
 permissions:
   contents: read
@@ -28,6 +37,7 @@ jobs:
           python-version: "3.12"
 
       - name: Restore previous gold rates
+        if: github.event_name == 'schedule' || inputs.mode == 'monitor'
         uses: actions/cache@v5
         with:
           path: state.json
@@ -35,7 +45,15 @@ jobs:
           restore-keys: |
             gold-rates-
 
+      - name: Send iPhone preview notification
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'preview'
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: |
+          python -c "from gold_watcher import send_preview; send_preview()"
+
       - name: Check gold prices
+        if: github.event_name == 'schedule' || inputs.mode == 'monitor'
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
         run: python gold_watcher.py
