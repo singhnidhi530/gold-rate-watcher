@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: gold-rate-watcher
@@ -21,29 +21,21 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
+      - name: Restore previous gold rates
+        uses: actions/cache@v5
+        with:
+          path: state.json
+          key: gold-rates-${{ github.run_id }}
+          restore-keys: |
+            gold-rates-
+
       - name: Check gold prices
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
         run: python gold_watcher.py
-
-      - name: Save last checked rates
-        run: |
-          git config user.name "Gold Rate Watcher"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          git add state.json
-
-          if ! git diff --cached --quiet; then
-            git commit -m "Update gold rate state"
-          fi
-
-          git pull --rebase origin main
-          git push origin HEAD:main
