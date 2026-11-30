@@ -6,11 +6,22 @@ import urllib.request
 from html.parser import HTMLParser
 from pathlib import Path
 
+# ==========================================
+# GOLD RATE WATCHER - INDIA
+# 24K (999) and 22K (916)
+# INR per gram
+# ==========================================
+
 SOURCE = "https://www.ibjarates.com/"
 STATE_FILE = Path("state.json")
-TOPIC = os.environ["NTFY_TOPIC"]
+TOPIC = os.environ.get("NTFY_TOPIC", "").strip()
+
+# ==========================================
+# HTML PRICE EXTRACTOR
+# ==========================================
 
 class RateParser(HTMLParser):
+
     def __init__(self):
         super().__init__()
         self.rows = []
@@ -20,6 +31,7 @@ class RateParser(HTMLParser):
     def handle_starttag(self, tag, attrs):
         if tag == "tr":
             self.row = []
+
         elif tag in ("td", "th") and self.row is not None:
             self.cell = []
 
@@ -29,24 +41,45 @@ class RateParser(HTMLParser):
 
     def handle_endtag(self, tag):
         if tag in ("td", "th") and self.cell is not None:
-            self.row.append(" ".join(self.cell).strip())
+            self.row.append(
+                " ".join(self.cell).strip()
+            )
             self.cell = None
+
         elif tag == "tr" and self.row is not None:
             self.rows.append(self.row)
             self.row = None
 
+
+# ==========================================
+# FETCH AND PARSE GOLD RATES
+# ==========================================
+
 def number(value):
+
     digits = re.sub(r"[^\d]", "", value)
+
     return int(digits) if digits else None
 
+
 def fetch_rates():
-    req = urllib.request.Request(
+
+    request = urllib.request.Request(
         SOURCE,
-        headers={"User-Agent": "GoldRateWatcher/1.0"}
+        headers={
+            "User-Agent": "Mozilla/5.0 GoldRateWatcher/1.0"
+        }
     )
 
-    with urllib.request.urlopen(req, timeout=30) as response:
-        html = response.read().decode("utf-8", errors="replace")
+    with urllib.request.urlopen(
+        request,
+        timeout=30
+    ) as response:
+
+        html = response.read().decode(
+            "utf-8",
+            errors="replace"
+        )
 
     parser = RateParser()
     parser.feed(html)
@@ -54,10 +87,15 @@ def fetch_rates():
     rates = {}
 
     for row in parser.rows:
+
         if len(row) < 3:
             continue
 
-        label = re.sub(r"\s+", " ", row[0]).strip().lower()
+        label = re.sub(
+            r"\s+",
+            " ",
+            row[0]
+        ).strip().lower()
 
         if label not in ("gold 999", "gold 916"):
             continue
@@ -65,31 +103,46 @@ def fetch_rates():
         am = number(row[1])
         pm = number(row[2])
 
-        # Prefer PM closing rate; fall back to AM.
+        # Prefer PM rate, otherwise AM rate.
         price_per_10g = pm if pm else am
 
         if price_per_10g:
-            purity = "24K" if label == "gold 999" else "22K"
-            rates[purity] = round(price_per_10g / 10, 2)
 
-    if set(rates) != {"24K", "22K"}:
+            purity = (
+                "24K" if label == "gold 999"
+                else "22K"
+            )
+
+            # Convert per 10 grams to per gram.
+            rates[purity] = round(
+                price_per_10g / 10,
+                2
+            )
+
+    if set(rates.keys()) != {"24K", "22K"}:
+
         raise RuntimeError(
-            "Could not find both published gold rates. "
-            "The source layout may have changed."
+            "Could not identify both 24K and 22K rates. "
+            "Website format may have changed."
         )
 
     return rates
 
-def test_notification():
-    send_notification(
-        "Gold Watcher Test",
-        "Your iPhone notification connection is working!"
-    )
-    
+
+# ==========================================
+# IPHONE PUSH NOTIFICATION
+# ==========================================
+
 def send_notification(title, message):
+
+    if not TOPIC:
+        raise RuntimeError(
+            "NTFY_TOPIC GitHub secret is missing."
+        )
+
     url = f"https://ntfy.sh/{TOPIC}"
 
-    req = urllib.request.Request(
+    request = urllib.request.Request(
         url,
         data=message.encode("utf-8"),
         headers={
@@ -100,57 +153,167 @@ def send_notification(title, message):
         method="POST"
     )
 
-    with urllib.request.urlopen(req, timeout=20) as response:
+    with urllib.request.urlopen(
+        request,
+        timeout=30
+    ) as response:
+
         if response.status != 200:
-            raise RuntimeError("Notification delivery failed")
-
-def main():
-    rates = fetch_rates()
-
-    old = {}
-    if STATE_FILE.exists():
-        old = json.loads(STATE_FILE.read_text())
-
-    changes = []
-
-    for purity, current in rates.items():
-        previous = old.get(purity)
-
-        if previous is not None and current != previous:
-            difference = current - previous
-            direction = "UP" if difference > 0 else "DOWN"
-
-            changes.append(
-                f"{purity}: ₹{previous:.2f} → ₹{current:.2f}/g "
-                f"({direction} ₹{abs(difference):.2f}/g)"
+            raise RuntimeError(
+                f"ntfy returned HTTP {response.status}"
             )
 
-    if not old:
-        message = (
-            "Gold monitoring started\n"
-            f"24K: ₹{rates['24K']:.2f}/gram\n"
-            f"22K: ₹{rates['22K']:.2f}/gram"
-        )
-        send_notification("Gold Watcher Started", message)
+        print("Notification accepted by ntfy.")
 
-    elif changes:
-        message = "\n".join(changes)
-        send_notification("Gold Rate Changed!", message)
+
+# ==========================================
+# LOAD PREVIOUS RATES
+# ==========================================
+
+def load_previous_rates():
+
+    if not STATE_FILE.exists():
+        return {}
+
+    try:
+
+        return json.loads(
+            STATE_FILE.read_text()
+        )
+
+    except (json.JSONDecodeError, OSError):
+
+        print("Could not read saved state.")
+        return {}
+
+
+# ==========================================
+# SAVE CURRENT RATES
+# ==========================================
+
+def save_rates(rates):
 
     STATE_FILE.write_text(
-        json.dumps(rates, indent=2) + "\n"
+        json.dumps(
+            rates,
+            indent=2
+        ) + "\n"
     )
 
-    print("Current gold rates:")
-    print(json.dumps(rates, indent=2))
-    print("Changes:", changes or "No changes")
 
-# if __name__ == "__main__":
-#     main()
+# ==========================================
+# MAIN MONITORING FUNCTION
+# ==========================================
+
+def main():
+
+    print("Starting Gold Rate Watcher...")
+
+    # Fetch latest published rates.
+    rates = fetch_rates()
+
+    print("\nCurrent gold rates:")
+
+    for purity, price in rates.items():
+
+        print(
+            f"{purity}: ₹{price:.2f} per gram"
+        )
+
+    previous = load_previous_rates()
+
+    # First successful run: establish baseline.
+    if not previous:
+
+        message = (
+            "Gold Rate Watcher started!\n\n"
+            f"24K Gold: ₹{rates['24K']:.2f}/gram\n"
+            f"22K Gold: ₹{rates['22K']:.2f}/gram\n\n"
+            "Monitoring every 15 minutes."
+        )
+
+        send_notification(
+            "Gold Watcher Started",
+            message
+        )
+
+        save_rates(rates)
+
+        print("\nInitial baseline saved.")
+
+        return
+
+    # Compare prices.
+    changes = []
+
+    for purity in ("24K", "22K"):
+
+        current = rates[purity]
+        old = previous.get(purity)
+
+        if old is None:
+            continue
+
+        difference = round(
+            current - float(old),
+            2
+        )
+
+        if difference != 0:
+
+            direction = (
+                "INCREASED"
+                if difference > 0
+                else "DECREASED"
+            )
+
+            changes.append(
+                f"{purity} {direction}\n"
+                f"Previous: ₹{float(old):.2f}/g\n"
+                f"Current: ₹{current:.2f}/g\n"
+                f"Change: ₹{abs(difference):.2f}/g"
+            )
+
+    # Send only when at least one rate changes.
+    if changes:
+
+        message = (
+            "Indian Gold Rate Update\n\n"
+            + "\n\n".join(changes)
+        )
+
+        send_notification(
+            "Gold Price Changed!",
+            message
+        )
+
+        print("\nPrice change notification sent.")
+
+    else:
+
+        print("\nNo price changes. No notification sent.")
+
+    # Save only after successful notification, if needed.
+    # This prevents losing an alert if ntfy is unavailable.
+    save_rates(rates)
+
+    print("\nLatest rates saved successfully.")
+
+
+# ==========================================
+# ENTRY POINT
+# ==========================================
 
 if __name__ == "__main__":
-    send_notification(
-        "Gold Watcher Test",
-        "Test successful! Your iPhone notification connection works."
-    )
-    main()
+
+    try:
+
+        main()
+
+    except Exception as error:
+
+        print(
+            f"\nERROR: {type(error).__name__}: {error}"
+        )
+
+        raise
