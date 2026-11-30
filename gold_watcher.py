@@ -80,6 +80,12 @@ def fetch_rates():
 
     return rates
 
+def test_notification():
+    send_notification(
+        "Gold Watcher Test",
+        "Your iPhone notification connection is working!"
+    )
+    
 def send_notification(title, message):
     url = f"https://ntfy.sh/{TOPIC}"
 
@@ -139,5 +145,9 @@ def main():
     print(json.dumps(rates, indent=2))
     print("Changes:", changes or "No changes")
 
+# if __name__ == "__main__":
+#     main()
+
 if __name__ == "__main__":
+    test_notification()
     main()
