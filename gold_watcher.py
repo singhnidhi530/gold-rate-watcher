@@ -149,5 +149,8 @@ def main():
 #     main()
 
 if __name__ == "__main__":
-    test_notification()
+    send_notification(
+        "Gold Watcher Test",
+        "Test successful! Your iPhone notification connection works."
+    )
     main()
